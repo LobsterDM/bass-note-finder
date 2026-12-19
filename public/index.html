@@ -270,7 +270,7 @@
     </ol>
     <p><b>Intervals mode</b> plays 2–4 notes from a key you choose. Name the interval between each pair (e.g. major 3rd up, perfect 4th down), then reveal the notes, their scale degrees and where they sit on the neck.</p>
     <p><b>Riffs mode</b> plays the opening notes of a tune — classical and traditional melodies, practice riffs, or riffs you add yourself in Settings — and you play it back. With 🎤 on it listens and moves on to the next tune when you get it. If you find the notes but play any out of order, it asks you to play it once more — this time in the right order.</p>
-    <p><b>Changes</b> plays a chord progression (I–V–vi–IV, ii–V–I, blues and more, in any key); play the root of each chord back. <b>Reading</b> shows a note or short phrase on the stave with no sound — play what you read. Chords mode now includes 7th chords too.</p>
+    <p><b>Changes</b> plays a chord progression (I–V–vi–IV, ii–V–I, blues and more, in any key); play the root of each chord back. <b>Reading</b> shows a note or short phrase on the stave with no sound — play what you read. Still learning where the notes sit? Choose <b>Learn in order</b> under Sight-reading in Settings: it walks up from the lowest note, showing each one on the stave and playing it, then reveals the name once you play it. Chords mode now includes 7th chords too.</p>
     <p><b>Scoring:</b> the score, percentage, streak and best at the top count only rounds you get <b>first time</b> — no wrong notes, no hint, no extra replays. The Progress card shows your first-try score day by day for the mode you’re in, and compares the last 7 days with the 7 before.</p>
     <p><b>Guitar too:</b> switch instrument in Settings (or open the app with <b>#guitar</b> on the end of its address) for a 6-string fretboard, treble-clef notation and guitar riffs. Each instrument keeps its own settings and scores.</p>
     <p><b>Tuner:</b> tap Tuner, play an open string and tune until it says “In tune”. Tap a string to hear its reference note.</p>
@@ -357,7 +357,9 @@
       <div class="seg" data-key="readLen">
         <button data-v="1">One note</button>
         <button data-v="4">4-note phrase</button>
+        <button data-v="seq">Learn in order</button>
       </div>
+      <div class="note-help"><b>Learn in order</b> walks up through every note in your fret range, lowest to highest, one at a time: you see it on the stave and hear it, then play it and the name is revealed. A miss stays on the same note; after the top note it starts again from the bottom. Turn on “Natural notes only” to learn the lines and spaces first. Its scores are kept apart from the reading test.</div>
       <div class="note-help">Notes are picked from your fret range (and natural notes only if that’s switched on). Matching follows the Listening setting; “Exact octave” is truest to reading if your mic copes.</div>
     </div>
 
@@ -562,7 +564,7 @@
   // ---------- version ----------
   // The ONE place to bump when releasing changes. It's shown next to the title and also
   // names the offline cache (sw.js reads it from its URL), so installed copies update.
-  const APP_VERSION = 19;
+  const APP_VERSION = 20;
 
   // ---------- constants ----------
   const SHARP = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
@@ -708,6 +710,18 @@
   }
 
   // ---------- stave ----------
+  // Where a note sits on the stave, in words: "2nd line", "top space", "1 ledger line below"…
+  function staveSpot(n){
+    const ORDN = ['bottom','2nd','middle','4th','top'], SPN = ['bottom','2nd','3rd','top'];
+    const treble = I().clef === 'treble', off = treble ? 12 : 0;
+    let st = n.oct*7 + n.letter + 7, pre = '';
+    if (st > 32 + off){ st -= 7; pre = '8va · '; }
+    const r = st - (18 + off);
+    if (r >= 0 && r <= 8) return pre + (r % 2 ? SPN[(r-1)/2] + ' space' : ORDN[r/2] + ' line');
+    const below = r < 0, d = below ? -r : r - 8, k = Math.floor(d/2), where = below ? 'below' : 'above';
+    if (d === 1) return pre + `just ${where} the stave`;
+    return pre + (d % 2 ? `${where} ${k} ledger line${k > 1 ? 's' : ''}` : `on ${k} ledger line${k > 1 ? 's' : ''} ${where}`);
+  }
   function drawStave(){
     const card = $('staveCard');
     const reading = !!(current && current.type === 'read');
@@ -912,6 +926,20 @@
   }
 
   // ---------- sight-reading ----------
+  // Learn in order: step up through the note pool one note at a time, wrapping back to the bottom.
+  // stats.learn = { at: MIDI note last shown, stay: true after a miss (show it again) }
+  const learning = () => S.kind === 'read' && S.readLen === 'seq';
+  function pickLearn(){
+    const pool = notePool();
+    if (!pool.length) return null;
+    const st = stats.learn || (stats.learn = { at:null, stay:false });
+    let m;
+    if (st.stay && pool.includes(st.at)) m = st.at;
+    else m = pool.find(x => st.at == null || x > st.at) ?? pool[0];
+    const wrapped = st.at != null && !st.stay && m === pool[0] && st.at >= pool[pool.length-1];
+    st.at = m; st.stay = false;
+    return { type:'read', learn:true, notes:[m], pos:pool.indexOf(m) + 1, of:pool.length, wrapped };
+  }
   function pickRead(){
     const pool = notePool();
     if (!pool.length) return null;
@@ -997,6 +1025,7 @@
     if (it.type === 'iv') return `grp${it.key.scale}${it.key.idx}:${it.notes.join('-')}`;
     if (it.type === 'riff') return `riff${it.id}@${it.shift}`;
     if (it.type === 'chg') return `chg${it.id}@${it.keyPc}`;
+    if (it.type === 'read' && it.learn) return 'lrn' + it.notes[0];
     if (it.type === 'read') return it.notes.length === 1 ? 'rd' + it.notes[0] : 'rdp' + it.notes.join('-');
     if (it.type === 'chord') return `ch${it.root % 12}-${it.ch}`;
     return S.showOct ? String(it.m) : 'pc' + (it.m % 12);
@@ -1091,6 +1120,7 @@
   }
 
   function pick(){
+    if (learning()){ repeatNext = null; return pickLearn(); }
     if (repeatNext){ const it = repeatNext; repeatNext = null; return it; }
     repeatRun = 0;
     const due = dueItem();
@@ -1261,7 +1291,7 @@
         const idxs = current.notes.map((m, k) => m === open+f ? k : -1).filter(k => k >= 0);
         if (!idxs.length) continue;
         const idx = idxs[0];
-        const label = idxs.length > 2 ? `${idxs[0]+1}…` : idxs.map(k => k+1).join(',');
+        const label = current.learn ? single(((open+f) % 12 + 12) % 12) : idxs.length > 2 ? `${idxs[0]+1}…` : idxs.map(k => k+1).join(',');
         dot(f, i, idx === 0 ? '#f2a33a' : '#5fb3a8', idx === 0 ? '#1a120b' : '#0d1a18', label);
         if (idx === 0 && (focusFret === null || f < focusFret)) focusFret = f;
       }});
@@ -1285,6 +1315,7 @@
     if (!current || !revealed){
       el.className = 'note hidden'; el.textContent = '?';
       if (current && current.type === 'iv') sub.innerHTML = `${current.notes.length} notes · key of <b>${keyLabel(current.key)}</b>`;
+      else if (current && current.learn) sub.innerHTML = `<span class="tt">${current.wrapped ? 'Back to the bottom · ' : ''}Note <b>${current.pos}</b> of ${current.of} · listen, then play it</span>`;
       else if (current && current.type === 'read') sub.innerHTML = hinted
         ? `<span class="tt">Hint: <b>${spelledItem(current).map(n => spellName(n) + n.oct).join(' ')}</b></span>`
         : `<span class="tt">Read ${current.notes.length === 1 ? 'the note' : 'the 4 notes'} on the stave below</span>`;
@@ -1303,7 +1334,8 @@
       const sp = spelledItem(current);
       el.className = 'note pop' + (sp.length === 1 ? '' : ' xs');
       el.innerHTML = sp.length === 1 ? `${spellName(sp[0])}<span class="octave">${sp[0].oct}</span>` : sp.map(n => spellName(n) + n.oct).join(' ');
-      sub.innerHTML = '<span class="tt">That’s how it sounds — and where it sits on the neck below.</span>';
+      sub.innerHTML = current.learn ? `<span class="tt">Note ${current.pos} of ${current.of} · ${staveSpot(sp[0])} · on the neck below</span>`
+        : '<span class="tt">That’s how it sounds — and where it sits on the neck below.</span>';
     } else if (current.type === 'riff'){
       const sp = spelledItem(current);
       el.className = 'note pop' + (sp.length <= 4 ? ' small' : ' xs');
@@ -1333,18 +1365,23 @@
     activity();
     stats.srs.round++; replays = 0;
     const it = pick();
-    if (!it){ $('hint').textContent = 'Nothing fits these settings — raise “Practise up to fret”, allow bigger jumps or pick more chord types.'; return 0; }
+    if (!it){ $('hint').textContent = 'Nothing fits these settings — raise “Practise up to fret”, allow bigger jumps or pick more chord types.'; return null; }
     current = it; lastKey = keyFor(it); revealed = false; hinted = false;
     recent = [lastKey, ...recent.filter(k => k !== lastKey)].slice(0, 3);
     resetListen();
-    const len = current.type === 'read' ? 0 : play(current);
+    const silent = current.type === 'read' && !current.learn;   // reading test: hearing it would give it away
+    const len = silent ? 0 : play(current);
     setDisplay(); drawBoard();
-    $('btnReplay').disabled = current.type === 'read';   // reading: hearing it would give it away
+    $('btnReplay').disabled = silent;
     $('btnReveal').disabled = false; $('btnHint').disabled = false;
     $('rowJudge').style.display = 'none';
     const what = (S.stave === 'always' ? 'Read it on the stave — ' : '') + (current.type === 'read' ? 'play what’s on the stave' : current.type === 'chg' ? 'play the root of each chord, in order' : current.type === 'riff' ? `play it back on your ${I().word}` : current.type === 'iv' ? 'name the interval between each note' : current.type === 'chord' ? 'find the root, then play the arpeggio' : 'find it on the fretboard');
     const whatCap = what[0].toUpperCase() + what.slice(1);
     const listening = !!mic;
+    if (current.learn){
+      $('hint').textContent = S.mode === 'auto' ? 'Look, listen and play it…' : listening ? 'Look at where it sits on the stave, listen, then play it — I’m listening.' : 'Look at where it sits on the stave, listen, play it, then tap Reveal.';
+      return len;
+    }
     $('hint').textContent = S.mode === 'auto' ? whatCap + '…'
       : listening ? (current.type === 'read' ? 'Play what you read — I’m listening.' : current.type === 'chg' ? 'Play the root of each chord, in order — I’m listening.' : current.type === 'riff' ? 'Play it back — I’m listening.' : current.type === 'iv' ? 'Play the notes back in order — I’m listening.' : current.type === 'chord' ? `Play ${CHORDS[current.ch].lbl.join(', ')} in order — I’m listening.` : 'Play it — I’m listening.')
       : whatCap + ', then tap Reveal.';
@@ -1371,6 +1408,16 @@
     stats.fn = (stats.fn || 0) + 1; if (first) stats.ft = (stats.ft || 0) + 1;
     // streak / best count first tries in a row (new fields, so the old, more forgiving best doesn't carry over)
     stats.fs = first ? (stats.fs || 0) + 1 : 0; stats.fb = Math.max(stats.fb || 0, stats.fs);
+    if (current.learn){
+      logDay('learn', first);
+      if (!ok) stats.learn.stay = true;
+      store.set(statsKey(), stats);
+      renderStats();
+      const el = $('feedback');
+      el.textContent = ok ? (first ? '★ First try — on to the next note up.' : '✓ Got it — on to the next note up.') : '↻ Missed — this note again next.';
+      el.className = 'feedback ' + (ok ? (first ? 'g3' : 'g2') : 'g1');
+      return;
+    }
     logDay(current.type, first);
     const tries = triesThisRound() + 1;   // attempts including the right one
     // intervals: track each interval in the round; everything else: the item itself
@@ -1429,7 +1476,7 @@
   // ---------- daily progress ----------
   // stats.days['YYYY-MM-DD'] = { note:[rounds, firstTries], riff:[…], … } — local dates, kept for a year
   const dayKey = d => d.toLocaleDateString('en-CA');
-  const KIND_NAMES = { note:'Notes', chord:'Chords', iv:'Intervals', riff:'Riffs', chg:'Changes', read:'Reading' };
+  const KIND_NAMES = { note:'Notes', chord:'Chords', iv:'Intervals', riff:'Riffs', chg:'Changes', read:'Reading', learn:'Learn notes' };
   function logDay(type, first){
     const days = stats.days || (stats.days = {}), d = dayKey(new Date());
     const e = days[d] || (days[d] = {}), r = e[type] || (e[type] = [0, 0]);
@@ -1453,9 +1500,10 @@
     return t.n ? `<b>${when}</b> · ${t.f} of ${t.n} first try (${pctTxt(t.pct)})${t.n < 5 ? ' · only a few rounds' : ''}`
                : `<b>${when}</b> · no practice`;
   }
+  const progTypes = () => learning() ? ['learn'] : S.kind === 'mix' || !KIND_NAMES[S.kind] ? Object.keys(KIND_NAMES) : [S.kind];
   function renderProgress(){
-    const types = S.kind === 'mix' || !KIND_NAMES[S.kind] ? Object.keys(KIND_NAMES) : [S.kind];
-    $('progKind').textContent = '· ' + (types.length > 1 ? 'all modes' : KIND_NAMES[S.kind]);
+    const types = progTypes();
+    $('progKind').textContent = '· ' + (types.length > 1 ? 'all modes' : KIND_NAMES[types[0]]);
     const keys = lastDays(14), today = keys[13];
     const W = 320, H = 118, top = 14, base = 92, slot = W / 14, bw = slot - 6;
     let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="First-try percentage for each of the last 14 days">`;
@@ -1492,8 +1540,7 @@
   }
   $('progChart').addEventListener('click', e => {
     const b = e.target.closest('.bar'); if (!b) return;
-    const types = S.kind === 'mix' || !KIND_NAMES[S.kind] ? Object.keys(KIND_NAMES) : [S.kind];
-    $('progCap').innerHTML = dayCap(b.dataset.k, dayTotals([b.dataset.k], types));
+    $('progCap').innerHTML = dayCap(b.dataset.k, dayTotals([b.dataset.k], progTypes()));
   });
 
   // ---------- hands-free loop ----------
@@ -1507,7 +1554,7 @@
   function cycle(){
     if (!autoRunning) return;
     const len = newItem();
-    if (!len){ stopAuto(); return; }
+    if (len == null){ stopAuto(); return; }
     const ms = Math.max(S.think*1000, len*1000 + 1500), t0 = performance.now();
     const tick = () => {
       const p = Math.min(1, (performance.now()-t0)/ms);
@@ -1546,7 +1593,7 @@
 
   // ---------- settings ----------
   function syncButtons(){
-    const noun = S.kind === 'chord' ? 'chord' : S.kind === 'mix' ? 'one' : S.kind === 'iv' ? 'notes' : S.kind === 'riff' ? 'riff' : S.kind === 'chg' ? 'changes' : S.kind === 'read' ? (S.readLen === '1' ? 'note' : 'phrase') : 'note';
+    const noun = S.kind === 'chord' ? 'chord' : S.kind === 'mix' ? 'one' : S.kind === 'iv' ? 'notes' : S.kind === 'riff' ? 'riff' : S.kind === 'chg' ? 'changes' : S.kind === 'read' ? (S.readLen === '4' ? 'phrase' : 'note') : 'note';
     $('btnNew').textContent = S.mode === 'auto' ? (autoRunning ? '■ Stop' : '▶ Start') : `▶ New ${noun}`;
   }
   function syncSettingsUI(){
@@ -1657,7 +1704,7 @@
       : S.kind === 'iv' ? `Tap “New notes” and name the intervals. Key and scale are in Settings.`
       : S.kind === 'riff' ? 'Tap “New riff”, listen, then play it back. Add your own riffs in Settings.'
       : S.kind === 'chg' ? 'Tap “New changes”: hear a chord progression, then play the root of each chord.'
-      : S.kind === 'read' ? 'Tap “New note”: read it on the stave and play it. No sound until you reveal.'
+      : S.kind === 'read' ? (S.readLen === 'seq' ? 'Tap “New note”: start from the lowest note and work up — see it, hear it, play it.' : 'Tap “New note”: read it on the stave and play it. No sound until you reveal. To learn the notes first, choose “Learn in order” in Settings.')
       : 'Listen to the arpeggio, find the root, then play the chord tones.';
   });
   $('chordTypes').addEventListener('click', e => {
@@ -1963,7 +2010,7 @@
     } else {
       $('hint').textContent = 'Correct! Next one coming up…';
       const was = current;
-      autoNext = setTimeout(() => { if (current === was) newItem(); }, 2200);
+      autoNext = setTimeout(() => { if (current === was) newItem(); }, current.learn ? 3000 : 2200);
     }
   }
 
@@ -2043,7 +2090,7 @@
     if (S.listen && !mic) await startMic();
     if (S.mode === 'auto') (autoRunning ? stopAuto() : startAuto()); else newItem();
   };
-  $('btnReplay').onclick = () => { activity(); if (current){ if (!revealed) replays++; play(current); } };
+  $('btnReplay').onclick = () => { activity(); if (current){ if (!revealed && !current.learn) replays++; play(current); } };
   $('btnReveal').onclick = () => reveal();
   function hint(){
     activity();
